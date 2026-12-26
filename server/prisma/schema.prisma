@@ -1,0 +1,610 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum UserRole {
+  CUSTOMER
+  CAPTAIN
+  ADMIN
+  PARKING_PARTNER
+}
+
+enum CaptainVerificationStatus {
+  PENDING
+  UNDER_REVIEW
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+
+enum TrainingStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum AssistanceType {
+  WALKING_SUPPORT
+  WHEELCHAIR_ESCORT
+  STROLLER_AND_ELDER_ESCORT
+  VISUAL_GUIDANCE
+  HEARING_SUPPORT
+  COMPANION_ESCORT
+}
+
+enum ParkingApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum BookingStatus {
+  DRAFT
+  PENDING_PAYMENT
+  SEARCHING_CAPTAIN
+  ASSIGNED
+  CAPTAIN_ACCEPTED
+  IN_PROGRESS
+  OUTBOUND_COMPLETED
+  RETURN_REQUESTED
+  RETURN_ASSIGNED
+  RETURN_IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  ESCALATED
+}
+
+enum TripLegType {
+  OUTBOUND
+  RETURN
+}
+
+enum TripStatus {
+  SCHEDULED
+  CAPTAIN_EN_ROUTE
+  MET_PASSENGER
+  CONSENT_RECORDED
+  ESCORTING
+  ARRIVED
+  HANDOVER_PENDING
+  HANDOVER_FAILED
+  COMPLETED
+  CANCELLED
+  ESCALATED
+}
+
+enum HandoverMethod {
+  QR_AND_OTP
+  MANUAL_CODE_AND_OTP
+  SUPERVISOR_ASSISTED
+}
+
+enum HandoverStatus {
+  PENDING
+  VERIFIED
+  FAILED
+  EXPIRED
+  ESCALATED
+}
+
+enum ConsentScope {
+  OUTBOUND_ESCORT
+  RETURN_ESCORT
+  GPS_SHARING
+  EMERGENCY_CONTACT_SHARE
+  ASSISTANCE_TERMS
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum SafetySeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum SafetyReportStatus {
+  OPEN
+  INVESTIGATING
+  ESCALATED
+  RESOLVED
+  CLOSED
+}
+
+enum NotificationType {
+  BOOKING
+  ASSIGNMENT
+  TRIP
+  HANDOVER
+  PAYMENT
+  SAFETY
+  SYSTEM
+}
+
+// ============================================================
+// CORE MODELS (16 Required Entities + RefreshToken + PricingRule)
+// ============================================================
+
+model User {
+  id                String             @id @default(uuid()) @db.Uuid
+  email             String             @unique
+  passwordHash      String
+  fullName          String
+  phone             String
+  role              UserRole           @default(CUSTOMER)
+  preferredLanguage String             @default("en") // en | hi | mr
+  isActive          Boolean            @default(true)
+  isEmailVerified   Boolean            @default(false)
+  addressLine       String?
+  city              String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  captainProfile    Captain?
+  emergencyContacts EmergencyContact[]
+  bookings          Booking[]          @relation("CustomerBookings")
+  parkingLocations  ParkingLocation[]  @relation("PartnerParking")
+  consentRecords    ConsentRecord[]
+  payments          Payment[]
+  safetyReports     SafetyReport[]     @relation("ReportedByUser")
+  assignedReports   SafetyReport[]     @relation("AssignedSupervisor")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  feedbacks         Feedback[]
+  refreshTokens     RefreshToken[]
+
+  @@index([role])
+  @@index([isActive])
+  @@index([createdAt])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Captain {
+  id                     String                    @id @default(uuid()) @db.Uuid
+  userId                 String                    @unique @db.Uuid
+  verificationStatus     CaptainVerificationStatus @default(PENDING)
+  idDocumentType         String?
+  idDocumentMasked       String?
+  backgroundCheckRef     String?
+  backgroundCheckPassed  Boolean                   @default(false)
+  verifiedAt             DateTime?
+  verifiedByAdminId      String?                   @db.Uuid
+  rejectionReason        String?
+  suspensionReason       String?
+  isAvailable            Boolean                   @default(false)
+  currentLatitude        Float?
+  currentLongitude       Float?
+  lastLocationUpdatedAt  DateTime?
+  serviceRadiusKm        Float                     @default(5.0)
+  assistanceSkills       AssistanceType[]
+  languagesSpoken        String[]                  @default(["en", "hi", "mr"])
+  equipmentAvailable     String[]                  @default([])
+  ratingAverage          Float                     @default(5.0)
+  totalCompletedTrips    Int                       @default(0)
+  totalEarningsPaise     Int                       @default(0)
+  bio                    String?
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+
+  user                   User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trainings              CaptainTraining[]
+  assignedBookings       Booking[]                 @relation("CaptainBookings")
+  trips                  Trip[]
+  handoverVerifications  HandoverVerification[]
+
+  @@index([verificationStatus, isAvailable])
+  @@index([ratingAverage])
+}
+
+model CaptainTraining {
+  id               String         @id @default(uuid()) @db.Uuid
+  captainId        String         @db.Uuid
+  moduleCode       String
+  moduleTitle      String
+  providerName     String
+  certificateRef   String?
+  completedAt      DateTime
+  expiresAt        DateTime?
+  status           TrainingStatus @default(PENDING)
+  reviewedByUserId String?        @db.Uuid
+  reviewNotes      String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  captain          Captain        @relation(fields: [captainId], references: [id], onDelete: Cascade)
+
+  @@unique([captainId, moduleCode])
+  @@index([captainId, status])
+  @@index([expiresAt])
+}
+
+model ParkingLocation {
+  id                  String                @id @default(uuid()) @db.Uuid
+  partnerId           String                @db.Uuid
+  name                String
+  code                String                @unique
+  address             String
+  city                String
+  area                String
+  latitude            Float
+  longitude           Float
+  totalSlots          Int
+  availableSlots      Int
+  wheelchairFriendly  Boolean               @default(true)
+  coveredParking      Boolean               @default(false)
+  operatingHours      String                @default("07:00 - 22:00")
+  baseFeePaise        Int                   @default(4000)
+  approvalStatus      ParkingApprovalStatus @default(PENDING)
+  approvedAt          DateTime?
+  approvedByAdminId   String?               @db.Uuid
+  rejectionReason     String?
+  nearbyDestinations  String[]              @default([])
+  contactPhone        String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  partner             User                  @relation("PartnerParking", fields: [partnerId], references: [id], onDelete: Restrict)
+  meetingPoints       MeetingPoint[]
+  bookings            Booking[]
+
+  @@index([approvalStatus, city])
+  @@index([partnerId])
+}
+
+model MeetingPoint {
+  id                String          @id @default(uuid()) @db.Uuid
+  parkingLocationId String          @db.Uuid
+  name              String
+  landmark          String
+  floorOrZone       String?
+  latitude          Float
+  longitude         Float
+  hasSeating        Boolean         @default(true)
+  hasShade          Boolean         @default(true)
+  hasRamp           Boolean         @default(true)
+  isActive          Boolean         @default(true)
+  instructions      String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  parkingLocation   ParkingLocation @relation(fields: [parkingLocationId], references: [id], onDelete: Cascade)
+  bookings          Booking[]
+
+  @@unique([parkingLocationId, name])
+  @@index([parkingLocationId, isActive])
+}
+
+model Passenger {
+  id                    String           @id @default(uuid()) @db.Uuid
+  fullName              String
+  ageGroup              String           // e.g., "60-69", "70-79", "80+", "Mobility Support"
+  preferredLanguage     String           @default("en")
+  mobilityNotes         String?
+  assistanceRequired    AssistanceType
+  usesWheelchair        Boolean          @default(false)
+  usesWalkingAid        Boolean          @default(false)
+  hasSmartphone         Boolean          @default(false)
+  authorizedRecipient   String?
+  recipientPhoneMasked  String?
+  recipientRelation     String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  bookings              Booking[]
+}
+
+model EmergencyContact {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  name        String
+  relationship String
+  phone       String
+  isPrimary   Boolean   @default(false)
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookings    Booking[]
+
+  @@index([userId])
+}
+
+model PricingRule {
+  id                 String         @id @default(uuid()) @db.Uuid
+  assistanceType     AssistanceType @unique
+  basePricePaise     Int
+  returnAddonPaise   Int            @default(12000)
+  perKmPaise         Int            @default(2500)
+  platformFeePercent Int            @default(15)
+  currency           String         @default("INR")
+  isActive           Boolean        @default(true)
+  updatedByUserId    String?        @db.Uuid
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+}
+
+model Booking {
+  id                     String            @id @default(uuid()) @db.Uuid
+  bookingCode            String            @unique
+  customerId             String            @db.Uuid
+  captainId              String?           @db.Uuid
+  parkingLocationId      String            @db.Uuid
+  meetingPointId         String            @db.Uuid
+  passengerId            String            @db.Uuid
+  emergencyContactId     String?           @db.Uuid
+  destinationName        String
+  destinationAddress     String
+  destinationLatitude    Float
+  destinationLongitude   Float
+  assistanceType         AssistanceType
+  includeReturn          Boolean           @default(false)
+  scheduledStartAt       DateTime
+  scheduledReturnAt      DateTime?
+  distanceKm             Float             @default(0.5)
+  estimatedPricePaise    Int
+  status                 BookingStatus     @default(PENDING_PAYMENT)
+  assignmentScore        Float?
+  assignmentBreakdown    Json?
+  rejectedCaptainIds     String[]          @default([])
+  preferredCaptainId     String?           @db.Uuid
+  specialInstructions    String?
+  cancellationReason     String?
+  cancelledAt            DateTime?
+  captainAcceptedAt      DateTime?
+  completedAt            DateTime?
+  authorizedRecipientName String?
+  authorizedRecipientPhone String?
+  printedCardRequested   Boolean           @default(false)
+  version                Int               @default(1) // optimistic concurrency control
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  customer               User              @relation("CustomerBookings", fields: [customerId], references: [id], onDelete: Restrict)
+  captain                Captain?          @relation("CaptainBookings", fields: [captainId], references: [id], onDelete: SetNull)
+  parkingLocation        ParkingLocation   @relation(fields: [parkingLocationId], references: [id], onDelete: Restrict)
+  meetingPoint           MeetingPoint      @relation(fields: [meetingPointId], references: [id], onDelete: Restrict)
+  passenger              Passenger         @relation(fields: [passengerId], references: [id], onDelete: Restrict)
+  emergencyContact       EmergencyContact? @relation(fields: [emergencyContactId], references: [id], onDelete: SetNull)
+
+  trips                  Trip[]
+  payments               Payment[]
+  consentRecords         ConsentRecord[]
+  safetyReports          SafetyReport[]
+  feedbacks              Feedback[]
+
+  @@index([customerId, status])
+  @@index([captainId, status])
+  @@index([parkingLocationId, status])
+  @@index([status, scheduledStartAt])
+  @@index([createdAt])
+}
+
+model Trip {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  tripCode              String                 @unique
+  bookingId             String                 @db.Uuid
+  captainId             String                 @db.Uuid
+  legType               TripLegType
+  status                TripStatus             @default(SCHEDULED)
+  gpsOptIn              Boolean                @default(false)
+  lastKnownLatitude     Float?
+  lastKnownLongitude    Float?
+  lastLocationAt        DateTime?
+  metPassengerAt        DateTime?
+  consentRecordedAt     DateTime?
+  startedAt             DateTime?
+  arrivedAt             DateTime?
+  completedAt           DateTime?
+  dropoffNotes          String?
+  recipientVerified     Boolean                @default(false)
+  captainPayoutPaise    Int                    @default(0)
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+
+  booking               Booking                @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  captain               Captain                @relation(fields: [captainId], references: [id], onDelete: Restrict)
+  handoverVerifications HandoverVerification[]
+  consentRecords        ConsentRecord[]
+  safetyReports         SafetyReport[]
+  feedbacks             Feedback[]
+
+  @@unique([bookingId, legType])
+  @@index([captainId, status])
+  @@index([status])
+}
+
+model HandoverVerification {
+  id                    String         @id @default(uuid()) @db.Uuid
+  tripId                String         @db.Uuid
+  verifyingCaptainId    String?        @db.Uuid
+  tokenHash             String         @unique // SHA-256 hash of short-lived QR token
+  otpHash               String         // SHA-256 hash of secondary 6-digit OTP
+  manualCardCode        String         @unique // Short printed-card lookup code
+  method                HandoverMethod @default(QR_AND_OTP)
+  status                HandoverStatus @default(PENDING)
+  expiresAt             DateTime
+  usedAt                DateTime?
+  attemptCount          Int            @default(0)
+  maxAttempts           Int            @default(3)
+  verifiedRecipientName String?
+  recipientRelation     String?
+  passengerConsentGiven Boolean        @default(false)
+  failureReason         String?
+  supervisorApprovedBy  String?        @db.Uuid
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  trip                  Trip           @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  verifyingCaptain      Captain?       @relation(fields: [verifyingCaptainId], references: [id], onDelete: SetNull)
+
+  @@index([tripId, status])
+  @@index([expiresAt])
+}
+
+model ConsentRecord {
+  id              String       @id @default(uuid()) @db.Uuid
+  bookingId       String       @db.Uuid
+  tripId          String?      @db.Uuid
+  recordedById    String       @db.Uuid
+  scope           ConsentScope
+  granted         Boolean
+  consentText     String
+  passengerMethod String       @default("VERBAL_CONFIRMED") // VERBAL_CONFIRMED | WRITTEN_CARD | DIGITAL
+  notes           String?
+  createdAt       DateTime     @default(now())
+
+  booking         Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  trip            Trip?        @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  recordedBy      User         @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, scope])
+  @@index([tripId])
+}
+
+model Payment {
+  id                 String        @id @default(uuid()) @db.Uuid
+  bookingId          String        @db.Uuid
+  userId             String        @db.Uuid
+  idempotencyKey     String        @unique
+  provider           String        @default("RAZORPAY")
+  mode               String        @default("test") // test | production
+  providerOrderId    String        @unique
+  providerPaymentId  String?       @unique
+  providerSignature  String?
+  amountPaise        Int
+  currency           String        @default("INR")
+  status             PaymentStatus @default(PENDING)
+  failureReason      String?
+  webhookVerified    Boolean       @default(false)
+  rawMetadata        Json?
+  paidAt             DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  booking            Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  user               User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, status])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model SafetyReport {
+  id                   String             @id @default(uuid()) @db.Uuid
+  reportCode           String             @unique
+  bookingId            String?            @db.Uuid
+  tripId               String?            @db.Uuid
+  reportedByUserId     String             @db.Uuid
+  assignedSupervisorId String?            @db.Uuid
+  category             String             // HANDOVER_FAILURE | FALL_RISK | DELAY | CONDUCT | SOS_EMERGENCY | OTHER
+  severity             SafetySeverity     @default(MEDIUM)
+  status               SafetyReportStatus @default(OPEN)
+  description          String
+  immediateActionTaken String?
+  locationDescription  String?
+  resolutionNotes      String?
+  escalatedAt          DateTime?
+  resolvedAt           DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  booking              Booking?           @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  trip                 Trip?              @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  reportedBy           User               @relation("ReportedByUser", fields: [reportedByUserId], references: [id], onDelete: Restrict)
+  assignedSupervisor   User?              @relation("AssignedSupervisor", fields: [assignedSupervisorId], references: [id], onDelete: SetNull)
+
+  @@index([status, severity])
+  @@index([bookingId])
+  @@index([createdAt])
+}
+
+model Notification {
+  id          String           @id @default(uuid()) @db.Uuid
+  userId      String           @db.Uuid
+  type        NotificationType @default(SYSTEM)
+  title       String
+  message     String
+  actionUrl   String?
+  metadata    Json?
+  isRead      Boolean          @default(false)
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @db.Uuid
+  actorRole   String?
+  action      String
+  entityType  String
+  entityId    String?
+  ipAddress   String?
+  userAgent   String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorUserId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model Feedback {
+  id            String   @id @default(uuid()) @db.Uuid
+  bookingId     String   @db.Uuid
+  tripId        String?  @db.Uuid
+  customerId    String   @db.Uuid
+  rating        Int      // 1-5
+  safetyRating  Int?     // 1-5
+  patienceRating Int?    // 1-5
+  comment       String?
+  isComplaint   Boolean  @default(false)
+  adminNotes    String?
+  createdAt     DateTime @default(now())
+
+  booking       Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  trip          Trip?    @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  customer      User     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId, customerId])
+  @@index([rating])
+  @@index([isComplaint])
+}
